@@ -103,13 +103,13 @@ Using a `PolarWorldAccess` implementation is as simple as attaching it to the `P
 
 Mean milliseconds to open a store, read every distinct chunk once, and close it. Both backends stored identical serialized chunk records. Lower values indicate faster full-map reads.
 
-| Fixture | Scans | Polarz (ZSTD), ms/scan | LevelDB (ZLIB_RAW), ms/scan |
-| --- | ---: | ---: | ---: |
-| 1.19.4 Region | 10 | 455.752 | 235.499 |
-| EmortalMC Lobby | 10 | 1995.726 | 547.019 |
-| EmortalMC Lobby | 500 | 1912.288 | 533.814 |
-| Bridge (native import) | 10 | 12.350 | 28.254 |
-| Bridge (native import) | 500 | 7.906 | 22.680 |
+| Fixture | Scans | Polarz (ZSTD), ms/scan | LevelDB (ZLIB_RAW), ms/scan | Lower time with Polarz |
+| --- | ---: | ---: | ---: | ---: |
+| 1.19.4 Region | 10 | 77.109 | 250.166 | 69.2% |
+| EmortalMC Lobby | 10 | 38.913 | 568.360 | 93.2% |
+| EmortalMC Lobby | 500 | 38.588 | 562.074 | 93.1% |
+| Bridge (native import) | 10 | 4.606 | 32.417 | 85.8% |
+| Bridge (native import) | 500 | 2.052 | 23.644 | 91.3% |
 
 Logical disk footprint after setup, validation and LevelDB compaction.
 
@@ -119,7 +119,7 @@ Logical disk footprint after setup, validation and LevelDB compaction.
 | EmortalMC Lobby | 5,985 | 994,977 | 281,987 |
 | Bridge (native import) | 17 | 28,453 | 28,742 |
 
-LevelDB had the lower mean scan time and smaller footprint on the region and lobby. Polarz had the lower mean scan time on the 17-chunk Bridge map and used 289 fewer bytes. The Bridge figures cover native terrain records only, with 585 implicit void chunks omitted. Timing covers record reads through the storage API. Game-engine chunk construction and terrain generation are outside the measurement. [Methodology and reproduction steps](BENCHMARK.md)
+Polarz had the lower mean scan time on all three fixtures. Disk sizes stayed the same as before the reader changes. LevelDB used less disk on the region and lobby, and Polarz used 289 fewer bytes on Bridge. The Bridge figures cover native terrain records only, with 585 implicit void chunks omitted. Timing covers record reads through the storage API. Game-engine chunk construction and terrain generation are outside the measurement. [Methodology and reproduction steps](BENCHMARK.md)
 
 ## Contributing
 

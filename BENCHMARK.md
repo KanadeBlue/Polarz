@@ -37,3 +37,8 @@ java -Xms512m -Xmx1g -cp "$run;$jar" StorageBenchmark --bridge "$bridge" "$run/b
 ```
 
 The output directory for the stores must be new. The harness prints elapsed milliseconds per scan and sizes in bytes, and retains the generated databases for inspection. The reported run used Temurin 21.0.13.1 on Windows build 26300 with an AMD Ryzen 5 5500F. Results are from one JVM on one host. Repeated point lookups, cold-cache reads and concurrent match traffic can give different results.
+## Reader optimization
+
+The current run uses the same fixtures, scan order, heap, warmup and verification as the previous run. Each open reader reuses a file channel for positional reads, and each reading thread reuses its Zstandard decoder for frames up to 128 KiB. Chunks are still loaded on demand with frame CRC32C and packed-record validation. The old region mean was 455.752 ms for 10 scans. The old 500-scan means were 1,912.288 ms for the lobby and 7.906 ms for Bridge.
+
+The writer and PNX3 layout are unchanged. PNX3 uses 38 index bytes per native chunk, including its 16-byte key. For the 5,985-chunk lobby, the active index and header alone need at least 227,498 bytes. A file 30% smaller than the measured 281,987-byte LevelDB store would need to fit in 197,390 bytes. Reaching that disk target on this fixture requires a more compact index representation.

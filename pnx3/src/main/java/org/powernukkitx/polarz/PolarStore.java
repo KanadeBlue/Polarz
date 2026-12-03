@@ -228,6 +228,7 @@ public class PolarStore implements Closeable {
                 try (var publication = IndexedPolarFile.prepare(file, base, snapshot, detach, compression)) {
                     lock.writeLock().lock();
                     try {
+                        if (base != null) base.closeReader();
                         publication.install(file);
                         index = publication.index();
                         detach = false;
@@ -412,12 +413,13 @@ public class PolarStore implements Closeable {
             lock.writeLock().lock();
             try {
                 if (success) {
+                    if (index != null) index.closeReader();
                     changes.clear();
                     index = null;
                     closed = true;
                 }
-                closing = false;
             } finally {
+                closing = false;
                 lock.writeLock().unlock();
             }
         }

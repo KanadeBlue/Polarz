@@ -24,6 +24,8 @@ final class IndexedPolarFile {
     private final Map<ByteBuffer, Region> entries;
     private final Map<Integer, Long2ObjectOpenHashMap<Region>> chunks = new HashMap<>();
     private final List<ByteBuffer> nonChunkKeys = new ArrayList<>();
+    private static final ThreadLocal<ZstdDecompressor> DECODER = ThreadLocal.withInitial(ZstdDecompressor::new);
+    private FileChannel reader;
     private final long generation;
     private final long end;
 
@@ -96,6 +98,28 @@ final class IndexedPolarFile {
         return commit.generation > 0 ? commit : null;
     }
 
+    private synchronized FileChannel reader(Path file) throws IOException {
+        if (reader == null || !reader.isOpen()) reader = FileChannel.open(file, READ);
+        return reader;
+    }
+
+    synchronized void closeReader() throws IOException {
+        if (reader != null) {
+            reader.close();
+            reader = null;
+        }
+    }
+
+    private byte[] readFrame(Path file, Region region) throws IOException {
+        while (true) {
+            try {
+                return read(reader(file), region.offset, region.compressed).array();
+            } catch (java.nio.channels.ClosedChannelException e) {
+                if (Thread.currentThread().isInterrupted()) throw e;
+            }
+        }
+    }
+
     byte[] load(Path file, ByteBuffer key) throws IOException {
         Region region;
         if (isChunk(key)) {
@@ -103,11 +127,12 @@ final class IndexedPolarFile {
             region = dimension == null ? null : dimension.get(key.getLong(8));
         } else region = entries.get(key);
         if (region == null) return null;
-        try (var ch = FileChannel.open(file, READ)) {
-            byte[] bytes = read(ch, region.offset, region.compressed).array();
+        try {
+            byte[] bytes = readFrame(file, region);
             if (crc(bytes) != region.checksum) throw new IOException("Polar record checksum mismatch");
             byte[] packed = new byte[region.packed];
-            int n = new ZstdDecompressor().decompress(bytes, 0, bytes.length, packed, 0, packed.length);
+            var decoder = bytes.length <= 128 * 1024 ? DECODER.get() : new ZstdDecompressor();
+            int n = decoder.decompress(bytes, 0, bytes.length, packed, 0, packed.length);
             int keyEnd = PolarRecords.valueOffset(packed);
             if (n != packed.length || keyEnd + 4 > n || keyEnd - 2 != key.remaining()
                     || !ByteBuffer.wrap(packed, 2, keyEnd - 2).equals(key)
