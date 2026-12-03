@@ -1,5 +1,7 @@
 # Polar
 
+Native PowerNukkitX worlds use the [Polarz PNX3 library](pnx3/README.md), a standalone Java 21 storage engine. See its [binary format](pnx3/FORMAT.md) and [LGPL license](pnx3/LICENSE).
+
 [![license](https://img.shields.io/github/license/Minestom/MinestomDataGenerator.svg)](LICENSE)
 
 A world format for Minestom designed for simpler and smaller handling of small worlds, particularly for user generated
@@ -13,8 +15,8 @@ The Polar format is described in [FORMAT.md](FORMAT.md).
 
 ## Features
 
-* [Fast to load](#benchmark)
-* [Small file size](#benchmark)
+* Fast to load
+* Small file size
 * Simple to use
 * [Anvil conversion](#anvil-interop)
 
@@ -97,30 +99,27 @@ public class UpdateTimeWorldAccess implements PolarWorldAccess {
 Using a `PolarWorldAccess` implementation is as simple as attaching it to the `PolarLoader`:
 `new PolarLoader(world).setWorldAccess(new UpdateTimeWorldAccess())`
 
-## Comparison to others
+## Polarz and LevelDB benchmark
 
-### "Benchmark"
+Mean milliseconds to open a store, read every distinct chunk once, and close it. Both backends stored identical serialized chunk records. Lower values indicate faster full-map reads.
 
-Using a very basic benchmark, we can make some rough guesses about performance between Polar, Anvil, and TNT.
-The benchmark loads a single region 10 times, averaging the runtime of each iteration.
-More information about the test can be found in [BENCHMARK.md](BENCHMARK.md)
+| Fixture | Scans | Polarz (ZSTD), ms/scan | LevelDB (ZLIB_RAW), ms/scan |
+| --- | ---: | ---: | ---: |
+| 1.19.4 Region | 10 | 455.752 | 235.499 |
+| EmortalMC Lobby | 10 | 1995.726 | 547.019 |
+| EmortalMC Lobby | 500 | 1912.288 | 533.814 |
+| Bridge (native import) | 10 | 12.350 | 28.254 |
+| Bridge (native import) | 500 | 7.906 | 22.680 |
 
-| Scenario        | Iterations | Polar (v1, zstd) | Polar (v1, uncompressed) | TNT (v1)       | Anvil          |
-|-----------------|------------|------------------|--------------------------|----------------|----------------|
-| 1.19.4 Region   | 10         | 0.61400 s/iter   | 0.56449 s/iter           | 3.56732 s/iter | 9.65274 s/iter |
-| EmortalMC Lobby | 10         | 0.06565 s/iter   | 0.04759 s/iter           | 0.05501 s/iter | 0.56378 s/iter |
-| EmortalMC Lobby | 500        | 0.06777 s/iter   | 0.06650 s/iter           | 0.07553 s/iter | -              |
+Logical disk footprint after setup, validation and LevelDB compaction.
 
-| Scenario        | Polar (v1, zstd) | Polar (v1, uncompressed) | TNT (v1) | Anvil |
-|-----------------|------------------|--------------------------|----------|-------|
-| 1.19.4 Region   | 5.9mb            | 26.1mb                   | 115.9mb  | 9.7mb |
-| EmortalMC Lobby | 105kb            | 800kb                    | 1.3mb    | 13mb* |
+| Fixture | Distinct chunks | Polarz, bytes | LevelDB, bytes |
+| --- | ---: | ---: | ---: |
+| 1.19.4 Region | 1,024 | 6,120,633 | 5,311,564 |
+| EmortalMC Lobby | 5,985 | 994,977 | 281,987 |
+| Bridge (native import) | 17 | 28,453 | 28,742 |
 
-* This is not a fair comparison. Polar and TNT are only covering the 10x10 relevant chunks, anvil has 4 regions.
-
-1.19.4 Region is a single 32x32 chunk region created in 1.19.4, see `src/test/resources/bench` for the world.
-
-EmortalMC Lobby is 10x10 chunk world, see `mc.emortal.dev` for more info.
+LevelDB had the lower mean scan time and smaller footprint on the region and lobby. Polarz had the lower mean scan time on the 17-chunk Bridge map and used 289 fewer bytes. The Bridge figures cover native terrain records only, with 585 implicit void chunks omitted. Timing covers record reads through the storage API. Game-engine chunk construction and terrain generation are outside the measurement. [Methodology and reproduction steps](BENCHMARK.md)
 
 ## Contributing
 
@@ -128,4 +127,4 @@ Contributions via PRs and issues are always welcome.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+The Minestom Polar sources are licensed under the [MIT License](LICENSE). The native PNX3 storage library carries its [own LGPL license](pnx3/LICENSE).
