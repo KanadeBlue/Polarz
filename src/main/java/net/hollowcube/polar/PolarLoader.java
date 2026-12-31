@@ -1,5 +1,6 @@
 package net.hollowcube.polar;
 
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
 import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
 import net.hollowcube.polar.PolarSection.LightContent;
@@ -11,7 +12,9 @@ import net.minestom.server.instance.*;
 import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.block.BlockManager;
 import net.minestom.server.instance.light.LightCompute;
+import net.minestom.server.instance.palette.Palette;
 import net.minestom.server.network.NetworkBuffer;
+import net.minestom.server.utils.validate.Check;
 import net.minestom.server.world.DimensionType;
 import net.minestom.server.world.biome.Biome;
 import org.jetbrains.annotations.ApiStatus;
@@ -215,6 +218,14 @@ public class PolarLoader implements ChunkLoader {
         return chunk;
     }
 
+    static void loadBlocks(Palette palette, int[] blockPalette, int[] indices) {
+        Check.stateCondition(
+            !PaletteUtil.indicesInRange(indices, blockPalette.length),
+            "Invalid block palette index. This is probably a corrupted world."
+        );
+        PaletteUtil.load(palette, Palette.BLOCK_PALETTE_MIN_BITS, blockPalette, indices);
+    }
+
     private void loadSection(@NotNull PolarSection sectionData, @NotNull Section section) {
         // assumed that section is _not_ empty
 
@@ -230,22 +241,9 @@ public class PolarLoader implements ChunkLoader {
         if (blockPalette.length == 1) {
             section.blockPalette().fill(blockPalette[0].stateId());
         } else {
-            final var paletteData = sectionData.blockData();
-            for (int y = 0; y < CHUNK_SECTION_SIZE; y++) {
-                for (int z = 0; z < CHUNK_SECTION_SIZE; z++) {
-                    for (int x = 0; x < CHUNK_SECTION_SIZE; x++) {
-                        int index = y * CHUNK_SECTION_SIZE * CHUNK_SECTION_SIZE
-                            + z * CHUNK_SECTION_SIZE
-                            + x;
-                        section.blockPalette().set(
-                            x,
-                            y,
-                            z,
-                            blockPalette[paletteData[index]].stateId()
-                        );
-                    }
-                }
-            }
+            int[] stateIds = new int[blockPalette.length];
+            for (int i = 0; i < blockPalette.length; i++) stateIds[i] = blockPalette[i].stateId();
+            loadBlocks(section.blockPalette(), stateIds, sectionData.blockData());
         }
 
         // Biomes
@@ -264,25 +262,27 @@ public class PolarLoader implements ChunkLoader {
         if (biomePalette.length == 1) {
             section.biomePalette().fill(biomePalette[0]);
         } else {
-            final var paletteData = sectionData.biomeData();
-            for (int y = 0; y < CHUNK_SECTION_SIZE / 4; y++) {
-                for (int z = 0; z < CHUNK_SECTION_SIZE / 4; z++) {
-                    for (int x = 0; x < CHUNK_SECTION_SIZE / 4; x++) {
-                        int index = x + (z) * 4 + (y) * 16;
-
-                        var paletteIndex = paletteData[index];
-                        if (paletteIndex >= biomePalette.length) {
-                            logger.error(
-                                "Invalid biome palette index. This is probably a corrupted world, "
-                                    + "but it has been loaded with plains instead. No data has been written."
-                            );
-                            section.biomePalette().set(x, y, z, plainsBiomeId);
-                        }
-
-                        section.biomePalette().set(x, y, z, biomePalette[paletteIndex]);
-                    }
+            var paletteData = sectionData.biomeData();
+            if (!PaletteUtil.indicesInRange(paletteData, biomePalette.length)) {
+                logger.error(
+                    "Invalid biome palette index. This is probably a corrupted world, "
+                        + "but it has been loaded with plains instead. No data has been written."
+                );
+                int plainsIndex = biomePalette.length;
+                biomePalette = Arrays.copyOf(biomePalette, plainsIndex + 1);
+                biomePalette[plainsIndex] = plainsBiomeId;
+                paletteData = paletteData.clone();
+                for (int i = 0; i < paletteData.length; i++) {
+                    if (paletteData[i] < 0 || paletteData[i] >= plainsIndex)
+                        paletteData[i] = plainsIndex;
                 }
             }
+            PaletteUtil.load(
+                section.biomePalette(),
+                Palette.BIOME_PALETTE_MIN_BITS,
+                biomePalette,
+                paletteData
+            );
         }
 
         // Light
@@ -398,6 +398,39 @@ public class PolarLoader implements ChunkLoader {
         }
     }
 
+    /// Dump the biome palette at once rather than as a per-cell visitor
+    private int @Nullable [] saveBiomes(Palette biomes, List<String> namesOut) {
+        int singleBiome = biomes.singleValue();
+        if (singleBiome != -1) {
+            namesOut.add(biomeWriteCache.computeIfAbsent(singleBiome, worldAccess::getBiomeName));
+            return null;
+        }
+
+        int bitsPerEntry = biomes.bitsPerEntry();
+        boolean direct = bitsPerEntry > Palette.BIOME_PALETTE_MAX_BITS;
+        var data = new int[PolarSection.BIOME_PALETTE_SIZE];
+        PaletteUtil.unpack(data, Objects.requireNonNull(biomes.indexedValues()), bitsPerEntry);
+
+        var polarIndices = new Int2IntOpenHashMap();
+        polarIndices.defaultReturnValue(-1);
+        var nameIndices = new HashMap<String, Integer>();
+        for (int i = 0; i < data.length; i++) {
+            int entry = data[i];
+            int polarIndex = polarIndices.get(entry);
+            if (polarIndex == -1) {
+                int biomeId = direct ? entry : biomes.paletteIndexToValue(entry);
+                var name = biomeWriteCache.computeIfAbsent(biomeId, worldAccess::getBiomeName);
+                polarIndex = nameIndices.computeIfAbsent(name, _ -> {
+                    namesOut.add(name);
+                    return namesOut.size() - 1;
+                });
+                polarIndices.put(entry, polarIndex);
+            }
+            data[i] = polarIndex;
+        }
+        return namesOut.size() > 1 ? data : null;
+    }
+
     private void updateChunkData(
         @NotNull Short2ObjectMap<String> blockCache,
         @NotNull Chunk chunk
@@ -468,19 +501,7 @@ public class PolarLoader implements ChunkLoader {
                 }
 
                 var biomePalette = new ArrayList<String>();
-                var biomeData = new int[PolarSection.BIOME_PALETTE_SIZE];
-
-                section.biomePalette().getAll((x, y, z, id) -> {
-                    var biomeId = biomeWriteCache.computeIfAbsent(id, worldAccess::getBiomeName);
-
-                    var paletteId = biomePalette.indexOf(biomeId);
-                    if (paletteId == -1) {
-                        paletteId = biomePalette.size();
-                        biomePalette.add(biomeId);
-                    }
-
-                    biomeData[x + z * 4 + y * 4 * 4] = paletteId;
-                });
+                int[] biomeData = saveBiomes(section.biomePalette(), biomePalette);
 
                 byte[] blockLight = section.blockLight().array();
                 byte[] skyLight = section.skyLight().array();
